@@ -37,23 +37,29 @@ fn main() {
         Box::new(OutputSimple::default())
     };
 
+    // Warm up CPU frequency / P-core boost before timing the first algorithm
+    let warm_start = Instant::now();
+    let mut warm_acc = 0u64;
+    while warm_start.elapsed() < Duration::from_millis(500) {
+        warm_acc ^= gxhash64(black_box(&slice[..1024]), black_box(warm_acc as i64));
+    }
+    black_box(warm_acc);
+
     // GxHash
     let gxhash_name = if cfg!(feature = "hybrid") { "GxHash-Hybrid" } else { "GxHash" };
     benchmark(processor.as_mut(), slice, gxhash_name, |data: &[u8], seed: i64| -> u64 {
         gxhash64(data, seed)
     });
 
-    // XxHash (twox-hash)
+    // XxHash (XXH3, SIMD-accelerated via xxhash-rust)
     benchmark(processor.as_mut(), slice, "XxHash (XXH3)", |data: &[u8], seed: u64| -> u64 {
-        twox_hash::xxh3::hash64_with_seed(data, seed)
+        xxhash_rust::xxh3::xxh3_64_with_seed(data, seed)
     });
-    
-    // FxHash (rustc-hash)
-    benchmark(processor.as_mut(), slice, "FxHasher (rustc_hash)", |data: &[u8], seed: u64| -> u64 {
-        let mut fxhasher = rustc_hash::FxHasher::default();
-        fxhasher.write_u64(seed); // Better way to seed?
-        fxhasher.write(data);
-        fxhasher.finish()
+
+    // FxHash (rustc-hash) — unseeded BuildHasher::hash_one without artificial extra write_u64(seed)
+    let fx_hasher = rustc_hash::FxBuildHasher::default();
+    benchmark(processor.as_mut(), slice, "FxHash (rustc_hash)", |data: &[u8], _: i32| -> u64 {
+        fx_hasher.hash_one(data)
     });
 
     // AHash
@@ -67,10 +73,21 @@ fn main() {
         t1ha::t1ha0(data, seed)
     });
 
-    // FoldHash
-    let foldhash_hasher: foldhash::quality::RandomState = foldhash::quality::RandomState::default();
-    benchmark(processor.as_mut(), slice, "FoldHash", |data: &[u8], _: i32| -> u64 {
-        foldhash_hasher.hash_one(data)
+    // FoldHash (fast & quality)
+    let foldhash_fast = foldhash::fast::RandomState::default();
+    benchmark(processor.as_mut(), slice, "FoldHash (fast)", |data: &[u8], _: i32| -> u64 {
+        foldhash_fast.hash_one(data)
+    });
+
+    let foldhash_quality = foldhash::quality::RandomState::default();
+    benchmark(processor.as_mut(), slice, "FoldHash (quality)", |data: &[u8], _: i32| -> u64 {
+        foldhash_quality.hash_one(data)
+    });
+
+    // RapidHash (fast)
+    let rapidhash_fast = rapidhash::fast::RandomState::default();
+    benchmark(processor.as_mut(), slice, "RapidHash (fast)", |data: &[u8], _: i32| -> u64 {
+        rapidhash_fast.hash_one(data)
     });
 
     // FNV-1a

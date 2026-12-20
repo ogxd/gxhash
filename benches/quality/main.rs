@@ -7,7 +7,7 @@ fn main() {
     bench_hasher_quality::<gxhash::GxBuildHasher>("GxHash");
     bench_hasher_quality::<std::collections::hash_map::RandomState>("Default");
 	bench_hasher_quality::<BuildHasherDefault<rustc_hash::FxHasher>>("FxHash (rustc_hash)");
-    bench_hasher_quality::<twox_hash::xxh3::RandomHashBuilder64>("XxHash (XXH3)");
+    bench_hasher_quality::<xxhash_rust::xxh3::Xxh3Builder>("XxHash (XXH3)");
     bench_hasher_quality::<ahash::RandomState>("AHash");
     bench_hasher_quality::<t1ha::T1haBuildHasher>("T1ha");
 
