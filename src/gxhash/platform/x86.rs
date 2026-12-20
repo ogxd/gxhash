@@ -24,6 +24,21 @@ pub unsafe fn create_seed(seed: i64) -> State {
 }
 
 #[inline(always)]
+pub unsafe fn seed_with_len(seed: State, len: usize) -> State {
+    _mm_unpacklo_epi64(seed, load_u64(len as u64))
+}
+
+#[inline(always)]
+pub unsafe fn dup_u8(x: u8) -> State {
+    _mm_set1_epi8(x as i8)
+}
+
+#[inline(always)]
+pub unsafe fn xor3(a: State, b: State, c: State) -> State {
+    _mm_xor_si128(_mm_xor_si128(a, b), c)
+}
+
+#[inline(always)]
 pub unsafe fn load_unaligned(p: *const State) -> State {
     _mm_loadu_si128(p)
 }
@@ -104,28 +119,44 @@ pub unsafe fn lane_absorb(lane: State, block: State) -> State {
 }
 
 #[inline(always)]
+pub unsafe fn lane_absorb_inline(lane: State, block: State) -> State {
+    _mm_aesenc_si128(lane, block)
+}
+
+#[inline(always)]
 pub unsafe fn lane_end(lane: State) -> State {
     _mm_aesenc_si128(lane, _mm_setzero_si128())
 }
 
-// Ends a lane and xors x to it. The result is the xor of the returned pair: on x86, AESENC xors its key after
-// the round, so the xor is done by the last round of the lane.
+// 2-round finalizer: Last(F(hash ^ k1) ^ k2), bit-for-bit identical to ARM64 finalize_2_keys.
 #[inline(always)]
-pub unsafe fn lane_end_xor(lane: State, x: State) -> (State, State) {
-    (_mm_aesenc_si128(lane, x), _mm_setzero_si128())
+pub unsafe fn finalize_2_keys(hash: State, k1: State, k2: State) -> State {
+    _mm_aesenclast_si128(_mm_aesenc_si128(_mm_xor_si128(hash, k1), k2), _mm_setzero_si128())
 }
 
-// aes_encrypt(data ^ pending, keys)
+// 2-round finalizer: Last(F(hash ^ key))
 #[inline(always)]
-pub unsafe fn aes_encrypt_xor(data: State, pending: State, keys: State) -> State {
-    _mm_aesenc_si128(_mm_xor_si128(data, pending), keys)
+pub unsafe fn finalize_2_pure(hash: State, key: State) -> State {
+    finalize_2_keys(hash, key, _mm_setzero_si128())
 }
 
+#[inline(always)]
+pub unsafe fn finalize_2_pinned(hash: State, key: State) -> State {
+    finalize_2_pure(hash, key)
+}
+
+#[inline(always)]
+pub unsafe fn aes_last_zero(hash: State) -> State {
+    _mm_aesenclast_si128(hash, _mm_setzero_si128())
+}
+
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn xor(a: State, b: State) -> State {
     _mm_xor_si128(a, b)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_len(len: usize) -> State {
     load_u64(len as u64)
@@ -154,30 +185,35 @@ pub unsafe extern "C" fn compress_16<const GXHASH: bool>(ptr: *const State, len:
     for i in 0..8 {
         lanes[i] = _mm256_aesenc_epi128(_mm256_aesenc_epi128(lanes[i], _mm256_loadu_si256(last.add(i))), zero);
     }
-    // Same merge tree as merge_lanes: lane i is merged with lane i + 8, then i + 4, i + 2 and i + 1.
-    // Register j holds lanes 2j and 2j + 1, so the first three levels operate on pairs of lanes.
+    // Same merge as merge_16_fused: lane i with lane i + 8, then i with i + 4, then 4-lane chain.
     for i in 0..4 {
         lanes[i] = _mm256_aesenc_epi128(lanes[i], lanes[i + 4]);
     }
     for i in 0..2 {
-        lanes[i] = _mm256_aesenc_epi128(_mm256_aesenc_epi128(lanes[i], zero), lanes[i + 2]);
+        lanes[i] = _mm256_aesenc_epi128(lanes[i], lanes[i + 2]);
     }
-    let lanes = _mm256_aesenc_epi128(_mm256_aesenc_epi128(lanes[0], zero), lanes[1]);
-    let hash = crate::gxhash::merge(_mm256_castsi256_si128(lanes), _mm256_extracti128_si256(lanes, 1));
-    crate::gxhash::finish::<GXHASH>(xor(hash, load_len(len)))
+    let m0 = _mm256_castsi256_si128(lanes[0]);
+    let m1 = _mm256_extracti128_si256(lanes[0], 1);
+    let m2 = _mm256_castsi256_si128(lanes[1]);
+    let m3 = _mm256_extracti128_si256(lanes[1], 1);
+    let hash = crate::gxhash::merge_4_chain([m0, m1, m2, m3]);
+    if GXHASH { aes_last_zero(hash) } else { hash }
 }
 
 // Values are loaded in the lowest bits of the vector, the rest being zeroes.
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u8(x: u8) -> State {
     _mm_cvtsi32_si128(x as i32)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u16(x: u16) -> State {
     _mm_cvtsi32_si128(x as i32)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u32(x: u32) -> State {
     _mm_cvtsi32_si128(x as i32)
@@ -188,32 +224,38 @@ pub unsafe fn load_u64(x: u64) -> State {
     _mm_set_epi64x(0, x as i64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u128(x: u128) -> State {
     let ptr = &x as *const u128 as *const State;
     _mm_loadu_si128(ptr)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i8(x: i8) -> State {
     load_u8(x as u8)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i16(x: i16) -> State {
     load_u16(x as u16)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i32(x: i32) -> State {
     load_u32(x as u32)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i64(x: i64) -> State {
     load_u64(x as u64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i128(x: i128) -> State {
     load_u128(x as u128)

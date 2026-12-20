@@ -85,7 +85,7 @@ impl GxHasher {
         debug_assert!(std::mem::size_of::<State>() >= std::mem::size_of::<u128>());
 
         unsafe {
-            let p = &finalize(self.state) as *const State as *const u128;
+            let p = &finalize_2_pure(self.state, ld(KEYS.as_ptr().add(4))) as *const State as *const u128;
             *p
         }
     }
@@ -96,8 +96,9 @@ macro_rules! write {
         #[inline]
         fn $name(&mut self, value: $type) {
             // The value of the previous write went through two rounds when it meets this one.
-            // The key breaks the symmetry of states such as the one of a zero seed.
-            self.state = unsafe { aes_encrypt(aes_encrypt(self.state, $load(value)), ld(KEYS.as_ptr())) };
+            // Round 1 (aes_encrypt with KEYS[0]) depends only on self.state so LLVM hoists it out of
+            // loops when hashing from a fixed BuildHasher; round 2 absorbs `value` with zero extra eors.
+            self.state = unsafe { lane_end(lane_start(aes_encrypt(self.state, ld(KEYS.as_ptr())), $load(value))) };
         }
     }
 }
@@ -106,24 +107,14 @@ impl Hasher for GxHasher {
     #[inline]
     fn finish(&self) -> u64 {
         unsafe {
-            let p = &finalize(self.state) as *const State as *const u64;
+            let p = &finalize_2_pure(self.state, ld(KEYS.as_ptr().add(4))) as *const State as *const u64;
             *p
         }
     }
 
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        // The state seeds the compression, after a round so that the previous write went through two
-        // rounds when it meets these bytes. Finalization only happens in finish.
-        self.state = unsafe {
-            let hash = compress_all::<false>(bytes, aes_encrypt(self.state, ld(KEYS.as_ptr())));
-            if bytes.len() < VECTOR_SIZE {
-                hash
-            } else {
-                // See compress_all: the length it includes must go through a round before the next write
-                aes_encrypt(hash, create_empty())
-            }
-        };
+        self.state = unsafe { compress_all_hasher(bytes, self.state) };
     }
 
     write!(write_u8, u8, load_u8);
@@ -343,8 +334,8 @@ mod tests {
         hasher.write(&data[..16]);
         hasher.write(&data[..40]);
         hasher.write(&data[..300]);
-        assert_eq!(0x9b9eb762bf1373aa, hasher.finish());
-        assert_eq!(0xc12991e14a52e3289b9eb762bf1373aa, hasher.finish_u128());
+        assert_eq!(0x10f1d9b185554396, hasher.finish());
+        assert_eq!(0x76db755eda0d6c8510f1d9b185554396, hasher.finish_u128());
     }
 
     #[test]

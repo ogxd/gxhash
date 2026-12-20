@@ -28,13 +28,13 @@ pub unsafe fn get_partial(p: *const State, len: usize) -> State {
 // Hints that the branch is unlikely, so that the likely branch is the one that doesn't jump
 #[rustversion::since(1.95)]
 #[inline(always)]
-fn cold_path() {
+pub(crate) fn cold_path() {
     core::hint::cold_path()
 }
 
 #[rustversion::before(1.95)]
 #[inline(always)]
-fn cold_path() {}
+pub(crate) fn cold_path() {}
 
 #[inline(always)]
 unsafe fn check_same_page(ptr: *const State) -> bool {
@@ -43,23 +43,6 @@ unsafe fn check_same_page(ptr: *const State) -> bool {
     let offset_within_page = address & (PAGE_SIZE - 1);
     // Check if the 16th byte from the current offset exceeds the page boundary
     offset_within_page < PAGE_SIZE - VECTOR_SIZE
-}
-
-#[inline(always)]
-pub unsafe fn finalize(hash: State) -> State {
-    finalize_xor(hash, create_empty())
-}
-
-// Finalizes hash ^ pending
-#[inline(always)]
-pub unsafe fn finalize_xor(hash: State, pending: State) -> State {
-    // A single key is enough to break the symmetry of states preserved by AES rounds. Other keys would only
-    // xor constants to intermediate states, which doesn't change the quality, but costs a register each.
-    let mut hash = aes_encrypt_xor(hash, pending, ld(KEYS.as_ptr()));
-    hash = aes_encrypt(hash, create_empty());
-    hash = aes_encrypt_last(hash, create_empty());
-
-    hash
 }
 
 pub const KEYS: [u32; 12] =
