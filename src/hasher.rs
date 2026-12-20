@@ -334,8 +334,8 @@ mod tests {
         hasher.write(&data[..16]);
         hasher.write(&data[..40]);
         hasher.write(&data[..300]);
-        assert_eq!(0x10f1d9b185554396, hasher.finish());
-        assert_eq!(0x76db755eda0d6c8510f1d9b185554396, hasher.finish_u128());
+        assert_eq!(0x7c49e91ee766680d, hasher.finish());
+        assert_eq!(0xf24b1c6cf49a3b547c49e91ee766680d, hasher.finish_u128());
     }
 
     #[test]

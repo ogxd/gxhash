@@ -135,14 +135,10 @@ pub unsafe fn finalize_2_keys(hash: State, k1: State, k2: State) -> State {
 }
 
 // 2-round finalizer: Last(F(hash ^ key))
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn finalize_2_pure(hash: State, key: State) -> State {
     finalize_2_keys(hash, key, _mm_setzero_si128())
-}
-
-#[inline(always)]
-pub unsafe fn finalize_2_pinned(hash: State, key: State) -> State {
-    finalize_2_pure(hash, key)
 }
 
 #[inline(always)]
@@ -150,7 +146,6 @@ pub unsafe fn aes_last_zero(hash: State) -> State {
     _mm_aesenclast_si128(hash, _mm_setzero_si128())
 }
 
-#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn xor(a: State, b: State) -> State {
     _mm_xor_si128(a, b)

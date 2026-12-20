@@ -72,25 +72,27 @@ pub(crate) unsafe fn gxhash_raw(input: &[u8], seed: State) -> State {
     }
 
     if len <= VECTOR_SIZE * 8 {
-        // Broadcast len (17..=128) across all 16 bytes and mix with seed & KEYS[0] via 1 eor3 (0 AES rounds!).
-        // Any len1 != len2 differs in all 16 bytes; len_vec is also injected into the spacer rounds so
-        // crafting b0 to cancel len1^len2 cannot survive round 2.
+        // Broadcast len (17..=128) across all 16 bytes and mix with seed & KEYS[0] (0 AES rounds).
+        // Non-symmetric KEYS[0] is also injected after AES Round 1 (in finalization for 17..=64B
+        // and in the merge for 65..=128B) so KEYS[0] cannot be cancelled for 64-bit half-swap symmetry.
         let len_vec = dup_u8(len as u8);
-        let seed_len = xor3(seed, len_vec, ld(KEYS.as_ptr()));
+        let keys0 = ld(KEYS.as_ptr());
+        let seed_len = xor3(seed, len_vec, keys0);
         if len <= VECTOR_SIZE * 4 {
             let end = ptr.cast::<u8>().add(len).cast::<State>();
             let mut a = lane_start(seed_len, load_unaligned(ptr));
             a = absorb_after_two_rounds(a, load_unaligned(end.sub(1)), len_vec);
             if len <= VECTOR_SIZE * 2 {
-                return finalize_2_pinned(lane_end(a), create_empty());
+                return finalize_2_keys(lane_end(a), keys0, len_vec);
             }
             a = absorb_after_two_rounds(a, load_unaligned(ptr.add(1)), len_vec);
             if len > VECTOR_SIZE * 3 {
                 a = absorb_after_two_rounds(a, load_unaligned(end.sub(2)), len_vec);
             }
-            finalize_2_pinned(lane_end(a), create_empty())
+            finalize_2_keys(lane_end(a), keys0, len_vec)
         } else {
-            let hash = compress_65_to_128(ptr, len, seed_len, len_vec);
+            let k_len = xor(len_vec, keys0);
+            let hash = compress_65_to_128(ptr, len, seed_len, k_len);
             aes_last_zero(hash)
         }
     } else {
@@ -119,11 +121,12 @@ pub(crate) unsafe fn compress_all_hasher(input: &[u8], state: State) -> State {
 
     if len <= VECTOR_SIZE * 8 {
         let len_vec = dup_u8(len as u8);
-        let prepared = lane_end(lane_start(state, xor(ld(KEYS.as_ptr()), len_vec)));
+        let k_len = xor(ld(KEYS.as_ptr()), len_vec);
+        let prepared = lane_end(lane_start(state, k_len));
         if len <= VECTOR_SIZE * 4 {
-            compress_upto_64(ptr, len, prepared, len_vec)
+            compress_upto_64(ptr, len, prepared, k_len)
         } else {
-            compress_65_to_128(ptr, len, prepared, len_vec)
+            compress_65_to_128(ptr, len, prepared, k_len)
         }
     } else {
         let prepared = lane_end(lane_start(xor(state, ld(KEYS.as_ptr())), load_len(len)));
@@ -131,18 +134,19 @@ pub(crate) unsafe fn compress_all_hasher(input: &[u8], state: State) -> State {
     }
 }
 
-// Inputs of 65 to 128 bytes: 4 parallel lanes, 2 blocks per lane, fused merge (13 AES ops total!).
+// Inputs of 65 to 128 bytes: 4 parallel lanes, 2 blocks per lane separated by 2 AES rounds
+// (blocking 1-round 2^-6 differential collisions) + fused 4-lane merge (17 AES ops vs 20 in v4).
 #[inline(always)]
-unsafe fn compress_65_to_128(ptr: *const State, len: usize, seed: State, len_vec: State) -> State {
+unsafe fn compress_65_to_128(ptr: *const State, len: usize, seed: State, spacer: State) -> State {
     let tail = ptr.cast::<u8>().add(len - VECTOR_SIZE * 4).cast::<State>();
     let mut lanes = [seed; 4];
     for i in 0..4 {
         lanes[i] = lane_start(seed, load_unaligned(ptr.add(i)));
     }
     for i in 0..4 {
-        lanes[i] = lane_end(lane_absorb_inline(lanes[i], load_unaligned(tail.add(i))));
+        lanes[i] = lane_end(absorb_after_two_rounds(lanes[i], load_unaligned(tail.add(i)), spacer));
     }
-    merge_4_chain_inline(lanes, len_vec)
+    merge_4_chain_inline(lanes, spacer)
 }
 
 // Non-asm variant of merge_4_chain for inline 65..128B path to keep InlineCost low.
@@ -380,17 +384,17 @@ mod tests {
             (7, [0x73487e420ad7a91a, 0xf25b832dab3f3974, 0x3276e6b3e9061913, 0xe1a59aa6e0a70b42]),
             (15, [0xb954ae24d9a63188, 0xbef678b5a0bc51c0, 0xc15e9bd4f6bded33, 0xc58d1578480d60c1]),
             (16, [0xddea3d200ac086f5, 0x608f621c98e833a8, 0xe73f05449f064b3f, 0xbfe987803da77fec]),
-            (17, [0xb2a241ec75a29747, 0x078d8bc2f64f4f03, 0xe9bf087a2907b787, 0x3997b926a7b682c9]),
-            (31, [0x480afb734f072698, 0xa2aa9ef27cc0810d, 0xb4f0b33dcb1ed834, 0x48d6517cc4fc044b]),
-            (32, [0x92a3729a862e9802, 0xa2ea6ab53bee72c4, 0x2db1b9d9fc5905b3, 0x273d0f862abde6b6]),
-            (33, [0x8848569f3b5114db, 0x1c31b284c4a92e78, 0xb7985dd749f8a5f5, 0x87669c78f950d221]),
-            (48, [0xd70497b371c380af, 0xa44ded5945128c0e, 0x57df6c61d672f143, 0x2359124878e5774e]),
-            (49, [0x765dfd93e4c4a018, 0xf7e8e2e30dc1383c, 0x16e344056ce0c4d8, 0x6ce3abb41897225f]),
-            (64, [0xd9c32e9109674e25, 0x5306d10bd9fb0387, 0x07d9f77b68de2e6c, 0xd7c874aca696be27]),
-            (65, [0x6ddc4e350bba16ca, 0x12d23f3e4ef7a930, 0xcd726a9859d3902c, 0x2f5faa2f6d45bfca]),
-            (96, [0x871b805ca2cd0a2f, 0x2bdf667f89f0879c, 0xd31b21dbce68977d, 0xbd742caa06769570]),
-            (97, [0xa03f5ab59ab2608e, 0x0b2b3008b33f6302, 0x74795184e7866889, 0x46ddbb889a59711d]),
-            (128, [0xa67c99404aaf2642, 0x9a86a5fb6e082459, 0xe43ada96d379e15e, 0xa1d412ad191bcd8f]),
+            (17, [0x6e7c8136b63aaed6, 0xb3a06cabca8e03f2, 0x5760e8bbad2898c0, 0x3a2571309933029e]),
+            (31, [0xf636d62c7376b730, 0x53548f5d98ab4c7f, 0x8fccdab5a8e4369e, 0xeac064154437ee0b]),
+            (32, [0xf6387c691fabf80d, 0x72d9cb3de96931f8, 0x62bb5e6a4ad8785b, 0x70f91969f3322289]),
+            (33, [0x5d56424f759b0248, 0xcd14117ab96fde1e, 0xd28b9a94d55ec401, 0x02e074457b00d7b7]),
+            (48, [0x6a63668c11167faa, 0x1357c484edc6846a, 0xcc03e42ff20d0a80, 0x4be6e8bfe3c3ac03]),
+            (49, [0x023457b8164c12f5, 0xcd10b7660f42812e, 0x435b4b7493344a11, 0x339edbb92a24dfd2]),
+            (64, [0xbb560b86c2cf410a, 0x79b7768464a1fb34, 0x6bfe456efa4c4f95, 0xa816c0fddf7aa107]),
+            (65, [0x815df6f18a5639fe, 0x4e757cccfd0fd8a3, 0x367fc540bb7e7045, 0x739236d469133f72]),
+            (96, [0x1089659850b4b5c8, 0xab5142ed75b50a56, 0x30f8cb247db3d32a, 0x21c928bb505b227c]),
+            (97, [0x2dc6d1483245ff96, 0xe0c468705e322c4c, 0x275f1a57fcaa066d, 0x935b32022f260fa8]),
+            (128, [0x732bee6e78b4fb9c, 0xb9056167c13074f3, 0xef7bed353cf0a082, 0xda18e4a2c5965af8]),
             (129, [0x9f4f0bc68771f06e, 0xeb9d9dc97b759d5e, 0xace4c6aebfd62480, 0x8b65ba7036bab74d]),
             (256, [0x0b6303fe1982e434, 0x5e998aad835ac68c, 0xefd646c99a754f73, 0x76c90ad3b08d5ff3]),
             (257, [0xeff9f2861ebfaa13, 0x073aad6f4b4cb91f, 0x310700c4cbed956f, 0xec66e6fc2b7f6552]),
@@ -461,5 +465,61 @@ mod tests {
         let mut hashes = Vec::new();
         flip_bits(&mut vec![0u8; 20], 0, 3, &mut hashes);
         assert_no_collisions(hashes);
+    }
+
+    #[test]
+    fn no_seed_independent_half_swap_or_short_differentials() {
+        let mut k0 = [0u8; 16];
+        for i in 0..4 {
+            k0[i * 4..(i + 1) * 4].copy_from_slice(&KEYS[i].to_le_bytes());
+        }
+        let swap64 = |b: [u8; 16]| {
+            let mut o = [0u8; 16];
+            o[0..8].copy_from_slice(&b[8..16]);
+            o[8..16].copy_from_slice(&b[0..8]);
+            o
+        };
+        let xor16 = |a: [u8; 16], b: [u8; 16]| {
+            let mut o = [0u8; 16];
+            for i in 0..16 { o[i] = a[i] ^ b[i]; }
+            o
+        };
+        // Guard against 64-bit half-swap AES symmetry on 17..=128B even if KEYS[0] is cancelled in block 0.
+        let a = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+        let b = [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36];
+        for &len in &[32usize, 64, 128] {
+            let mut x = vec![0u8; len];
+            let mut y = vec![0u8; len];
+            if len <= 64 {
+                x[0..16].copy_from_slice(&xor16(k0, a));
+                y[0..16].copy_from_slice(&xor16(k0, swap64(a)));
+                for blk in 1..(len / 16) {
+                    x[blk * 16..(blk + 1) * 16].copy_from_slice(&b);
+                    y[blk * 16..(blk + 1) * 16].copy_from_slice(&swap64(b));
+                }
+            } else {
+                for lane in 0..4 {
+                    x[lane * 16..(lane + 1) * 16].copy_from_slice(&xor16(k0, a));
+                    y[lane * 16..(lane + 1) * 16].copy_from_slice(&xor16(k0, swap64(a)));
+                    x[(lane + 4) * 16..(lane + 5) * 16].copy_from_slice(&b);
+                    y[(lane + 4) * 16..(lane + 5) * 16].copy_from_slice(&swap64(b));
+                }
+            }
+            for s in 0..64i64 {
+                assert_ne!(gxhash128(&y, s), gxhash128(&x, s).rotate_left(64), "half-swap symmetry at len={len}");
+            }
+        }
+        // Guard against 1-round 2^-6 AES DDT differential collisions on 65..=128B.
+        // din=0x01 -> dout=0x1f -> MixColumns(col0, row0) = [0x3e, 0x1f, 0x1f, 0x21].
+        let x = vec![0x42u8; 128];
+        let mut y = x.clone();
+        y[0] ^= 0x01;
+        y[64] ^= 0x3e;
+        y[65] ^= 0x1f;
+        y[66] ^= 0x1f;
+        y[67] ^= 0x21;
+        for s in 0..1024i64 {
+            assert_ne!(gxhash128(&x, s), gxhash128(&y, s), "1-round differential collision at len=128, seed={s}");
+        }
     }
 }

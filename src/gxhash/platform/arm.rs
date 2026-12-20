@@ -132,12 +132,6 @@ pub unsafe fn finalize_2_keys(mut hash: State, k1: State, k2: State) -> State {
     hash
 }
 
-// Fully pinned 2-round finalizer for zero k2 (Last(F(hash ^ key))).
-#[inline(always)]
-pub unsafe fn finalize_2_pinned(hash: State, key: State) -> State {
-    finalize_2_keys(hash, key, create_empty())
-}
-
 // Single Last round: Last(hash) with zero key.
 #[inline(always)]
 pub unsafe fn aes_last_zero(hash: State) -> State {
@@ -149,7 +143,6 @@ pub unsafe fn lane_end(lane: State) -> State {
     lane
 }
 
-#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn xor(a: State, b: State) -> State {
     veorq_s8(a, b)
