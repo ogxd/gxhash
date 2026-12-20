@@ -3,39 +3,26 @@
 [![Cross Compile](https://github.com/ogxd/gxhash/actions/workflows/cross_compile.yml/badge.svg)](https://github.com/ogxd/gxhash/actions/workflows/cross_compile.yml)
 [![Rust Version Compatibility](https://github.com/ogxd/gxhash/actions/workflows/rust_version.yml/badge.svg)](https://github.com/ogxd/gxhash/actions/workflows/rust_version.yml)
 
-**GxHash** is the fastest **full-quality** non-cryptographic hash function and Rust `HashMap`/`HashSet` hasher on modern x86-64 (`AES-NI` + `SSE2`) and ARM64 (`AES` + `NEON`) CPUs.
+GxHash is a fast, full-quality non-cryptographic hashing algorithm and Rust `HashMap`/`HashSet` hasher for modern x86-64 (`AES-NI` + `SSE2`) and ARM64 (`AES` + `NEON`) CPUs.
 
-- **#1 throughput at every input size (`4 B` to `32 KiB`)** among all hashers passing full quality and strict bit-by-bit avalanche (SAC) tests — reaching **178 GiB/s** on Apple M5 Pro (ARM64) and **114 GiB/s** on Intel Xeon 6975P-C (x86-64, where it is #1 *overall* at every size `4 B–32 KiB` and **+60% faster** than hardware-AES `AHash`).
-- **Fastest drop-in `HashMap` / `HashSet` hasher** across realistic workloads — **`0.72 ns`** / **`1.34 ns`** for `HashSet<u64>`, **`1.98 ns`** / **`3.15 ns`** for 30 B strings, and **`4.76–8.68 ns`** / **`7.15–15.09 ns`** for 445–1,176 B strings on ARM64 / x86-64 (**2×–4× faster** than FoldHash, RapidHash, FxHash, and XXH3; **6×–23× faster** than Rust's default SipHash).
-- **Passes 46/46 quality & strict avalanche tests** (unlike reduced-quality/unseeded hashes such as `FxHash`, `FoldHash (fast)`, and `RapidHash (fast)`), with randomized seeding by default and **zero runtime dependencies**.
+Across our benchmarks, GxHash is the fastest hash function passing all 46 quality and strict bit-by-bit avalanche tests at every input size from 4 B to 32 KiB, reaching 178 GiB/s on Apple M5 Pro (ARM64) and 114 GiB/s on Intel Xeon 6975P-C (x86-64, where it is fastest overall at every size and ~60% faster than hardware-AES `AHash`). Used in `HashSet`, it achieves 0.72 ns (ARM64) / 1.34 ns (x86-64) lookups for `u64` and 1.98 ns / 3.15 ns for 30 B strings, running 2x to 4x faster than FoldHash, RapidHash, FxHash, and XXH3 on strings, and 6x to 23x faster than Rust's default SipHash.
 
-**[When to Use](#when-to-use-gxhash) | [Usage](#usage) | [Benchmarks](#benchmarks) | [Important Considerations](#important-considerations) | [Contributing](#contributing)**
-
-## When to Use GxHash
-
-**Choose GxHash when:**
-- You want the fastest general-purpose `HashMap`/`HashSet` hasher (`gxhash::HashMap` / `gxhash::HashSet`) or raw byte hashing (`gxhash32` / `gxhash64` / `gxhash128`) on modern x86-64 or ARM64 CPUs.
-- You need full bit-by-bit avalanche, low collision rates, and randomized per-map seeding — without paying SipHash's overhead.
-
-**Do NOT choose GxHash when:**
-- You need to target platforms without hardware AES+SIMD (e.g., WebAssembly, RISC-V, or older CPUs) — GxHash has no software fallback and will refuse to compile there (consider `foldhash` or `rapidhash` instead).
-- Your project requires `#![forbid(unsafe_code)]`.
-- You need cryptographic security or hardened HashDoS protection against sophisticated adversarial inputs (use `blake3`, `sha2`, or Rust's default `SipHash`).
+**[Features](#features) | [Usage](#usage) | [Benchmarks](#benchmarks) | [Important Considerations](#important-considerations) | [Contributing](#contributing)**
 
 ## Features
 
-### Extreme Speed 🚀
-GxHash achieves leading throughput across both tiny keys and multi-kilobyte buffers through hardware AES instructions, high instruction-level parallelism (up to 16 parallel lanes), compact inlined machine code (`0..=128 B` fast path), and page-checked 16-byte SIMD loads.
+### Fast 🚀
+GxHash uses hardware AES instructions, wide instruction-level parallelism (up to 16 parallel lanes), compact inlined code for inputs up to 128 bytes, and page-checked 16-byte SIMD loads.
 
-See the [Benchmarks](#benchmarks) section for full throughput, `HashSet`, and quality tables.
+See the [Benchmarks](#benchmarks) below for full throughput, `HashSet`, and quality numbers.
 
 ### Full Statistical Quality 🗿
-Because every byte passes through hardware AES rounds, GxHash passes [SMHasher](https://github.com/rurban/smhasher) and **46/46 tests** in this repository's quality suite — including strict bit-by-bit avalanche (SAC) on both `u64` and byte slices (`4 B–128 B`), bit/value distribution, sparse flipped-bit differentials, and permutation/powerset collision tests.
+Every byte goes through hardware AES rounds. GxHash passes [SMHasher](https://github.com/rurban/smhasher) and all 46 tests in this repository's quality suite, including strict bit-by-bit avalanche (SAC) on both `u64` and byte slices (4 B to 128 B), bit and value distribution, sparse flipped-bit differentials, and permutation/powerset collision checks.
 
-Check out the [paper](https://github.com/ogxd/gxhash-rust/blob/main/article/article.pdf) for technical background.
+Check out the [paper](https://github.com/ogxd/gxhash-rust/blob/main/article/article.pdf) for technical details.
 
 ### Zero Runtime Dependencies 📦
-GxHash has zero runtime dependencies (only a compile-time `rustversion` check) and supports `no_std`. The `Hasher` and `HashMap`/`HashSet` convenience types require `std`, enabled by default.
+GxHash has no runtime dependencies (only a compile-time `rustversion` check) and supports `no_std`. The `Hasher` and `HashMap`/`HashSet` convenience types require `std`, enabled by default.
 
 ## Usage
 ```bash
@@ -63,27 +50,27 @@ map.insert("answer", 42);
 
 [![Benchmark](https://github.com/ogxd/gxhash/actions/workflows/bench.yml/badge.svg)](https://github.com/ogxd/gxhash/actions/workflows/bench.yml)
 
-All numbers below were measured on **Apple M5 Pro (`aarch64-apple-darwin`)** and **Intel Xeon 6975P-C (`x86_64-unknown-linux-gnu`, GitHub Actions `ubuntu-latest`)** using `rustc 1.100.1`, `-C target-cpu=native`, and the exact commands in this repository:
+The tables below were measured on Apple M5 Pro (`aarch64-apple-darwin`) and Intel Xeon 6975P-C (`x86_64-unknown-linux-gnu`, GitHub Actions `ubuntu-latest`) with `rustc 1.100.1` and `-C target-cpu=native`, using the commands in this repo:
 ```bash
 # Throughput across 4 B..32 KiB (add --features bench-md or --features bench-plot)
 cargo bench --bench throughput --features bench-md
 
-# Real HashSet::contains latency (Criterion)
+# HashSet::contains latency (Criterion)
 cargo bench --bench hashset
 
-# Full quality & strict bit-by-bit avalanche (SAC) suite (46 tests per hasher)
+# Quality & strict bit-by-bit avalanche (SAC) suite (46 tests per hasher)
 cargo bench --bench quality
 ```
 
-> **Note:** Performance varies by CPU architecture and workload. Always benchmark in your own application if hashing is on your critical path.
+Performance depends on CPU and workload, so always benchmark in your own code if hashing is on a hot path.
 
-### 1. Throughput & Quality Combined (`benches/throughput` + `benches/quality`)
+### Throughput & Quality (`benches/throughput` + `benches/quality`)
 
-**Key takeaways:**
-- **Among all full-quality hashers (passing 46/46 quality & strict avalanche tests):** GxHash is **#1 at every single input size from `4 B` to `32 KiB`** — beating `FoldHash (quality)` by **1.16× at 4 B**, **2.48× at 32 B**, **1.85× at 128 B**, and **3.1×–3.2× at 16–32 KiB**, and beating SIMD `XXH3` (`xxhash-rust`) by **1.5×–4.5×** across all sizes.
-- **Even against reduced-quality / unseeded hashers:** GxHash beats `FxHash`, `FoldHash (fast)`, and `RapidHash (fast)` at **`4 B`** and from **`32 B` through `32 KiB`** (**1.5×–2.8× faster**). Only unseeded `FxHash` (which fails strict avalanche on `u64`/`4 B`/`8 B`) and `FoldHash (fast)` (which fails strict avalanche on `u64` and `4–128 B`) slightly edge out GxHash at `8–16 B`.
+Among hashers that pass all 46 quality and strict avalanche tests, GxHash is #1 at every input size from 4 B to 32 KiB on both ARM64 and x86-64. On ARM64 it beats `FoldHash (quality)` by 1.16x at 4 B, 2.48x at 32 B, 1.85x at 128 B, and 3.1x to 3.2x at 16 to 32 KiB, and beats SIMD `XXH3` (`xxhash-rust`) by 1.5x to 4.5x across all sizes. On x86-64 it is #1 overall at every size, including against reduced-quality hashes (`FxHash`, `FoldHash (fast)`, `RapidHash (fast)`), and ~60% faster than hardware-AES `AHash`.
 
-#### ARM64 — Apple M5 Pro (throughput in **MiB/s**, higher is better; **bold** = fastest full-quality hasher):
+#### ARM64 (Apple M5 Pro)
+
+Throughput in MiB/s (higher is better; bold = fastest full-quality hasher in column):
 
 | Algorithm | Quality (46 tests) | Seeded | 4 B | 8 B | 16 B | 32 B | 64 B | 128 B | 512 B | 2 KiB | 16 KiB | 32 KiB |
 |---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -97,7 +84,9 @@ cargo bench --bench quality
 | *RapidHash (`fast`)* | ❌ 37/46 | ✅ | 5,319 | 11,793 | 23,730 | 24,005 | 28,530 | 40,455 | 56,031 | 62,405 | 63,182 | 65,172 |
 | *FNV-1a* | ❌ 34/46 | ✅ | 730 | 851 | 927 | 970 | 997 | 963 | 1,021 | 1,023 | 1,018 | 1,020 |
 
-#### x86-64 — Intel Xeon 6975P-C (throughput in **MiB/s**, higher is better; **#1 overall at every size `4 B–32 KiB`**):
+#### x86-64 (Intel Xeon 6975P-C)
+
+Throughput in MiB/s (higher is better; GxHash is #1 overall at every size from 4 B to 32 KiB):
 
 | Algorithm | Quality (46 tests) | Seeded | 4 B | 8 B | 16 B | 32 B | 64 B | 128 B | 512 B | 2 KiB | 16 KiB | 32 KiB |
 |---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -111,13 +100,13 @@ cargo bench --bench quality
 | *FxHash (`rustc-hash`)* | ❌ 43/46 | ❌ | 3,227 | 6,747 | 13,494 | 14,857 | 20,862 | 28,039 | 29,864 | 21,136 | 19,800 | 19,705 |
 | *FNV-1a* | ❌ 34/46 | ✅ | 2,241 | 3,715 | 3,702 | 2,875 | 2,130 | 1,486 | 1,012 | 941 | 921 | 919 |
 
-### 2. `HashSet::contains` Latency (`benches/hashset`, Criterion)
+### `HashSet::contains` Latency (`benches/hashset`, Criterion)
 
-**Key takeaways:**
-- **Fastest full-quality hasher for `HashSet<u64>`** on both ARM64 (**`0.72 ns`**) and x86-64 (**`1.34 ns`**) — faster than `FoldHash (quality)`, `AHash` (even with hardware AES on x86-64: `1.61 ns`), `XXH3`, and Rust's default `SipHash` (**6.3×–6.5× faster**).
-- **Fastest overall hasher for `HashSet<String>` from 30 B upward** on both architectures — **`1.98 ns`** / **`3.15 ns`** on 30 B strings, **`4.76 ns`** / **`7.15 ns`** on 445 B strings, and **`8.68 ns`** / **`15.09 ns`** on 1,176 B strings (**1.3×–4.3× faster** than hardware-AES `AHash`, RapidHash, FoldHash, FxHash, and XXH3; **16.7×–23.3× faster** than SipHash).
+GxHash is the fastest full-quality hasher for `HashSet<u64>` on both ARM64 (0.72 ns) and x86-64 (1.34 ns), beating `FoldHash (quality)`, hardware-AES `AHash` (1.61 ns on x86-64), `XXH3`, and Rust's default `SipHash` (6.3x to 6.5x faster). For strings from 30 B upward, it is the fastest hasher overall on both architectures: 1.98 ns / 3.15 ns on 30 B strings, 4.76 ns / 7.15 ns on 445 B strings, and 8.68 ns / 15.09 ns on 1,176 B strings (1.3x to 4.3x faster than hardware-AES `AHash`, RapidHash, FoldHash, FxHash, and XXH3; 16.7x to 23.3x faster than SipHash).
 
-#### ARM64 — Apple M5 Pro (median lookup latency in **nanoseconds**, lower is better; **bold** = fastest full-quality hasher):
+#### ARM64 (Apple M5 Pro)
+
+Median lookup latency in nanoseconds (lower is better; bold = fastest full-quality hasher in column):
 
 | Hasher | Quality (46 tests) | `u64` | Small string (6 B) | Medium string (30 B) | Large string (445 B) | Huge string (1,176 B) |
 |---|:---:|---:|---:|---:|---:|---:|
@@ -130,7 +119,9 @@ cargo bench --bench quality
 | *FoldHash (`fast`)* | ❌ 39/46 | 0.83 ns | 1.85 ns | 2.46 ns | 9.26 ns | 19.96 ns |
 | *RapidHash (`fast`)* | ❌ 37/46 | 0.70 ns | 2.02 ns | 2.42 ns | 9.24 ns | 18.98 ns |
 
-#### x86-64 — Intel Xeon 6975P-C (median lookup latency in **nanoseconds**, lower is better; **bold** = fastest full-quality hasher):
+#### x86-64 (Intel Xeon 6975P-C)
+
+Median lookup latency in nanoseconds (lower is better; bold = fastest full-quality hasher in column):
 
 | Hasher | Quality (46 tests) | `u64` | Small string (6 B) | Medium string (30 B) | Large string (445 B) | Huge string (1,176 B) |
 |---|:---:|---:|---:|---:|---:|---:|
@@ -143,11 +134,11 @@ cargo bench --bench quality
 | *FoldHash (`fast`)* | ❌ 39/46 | 1.09 ns | 2.48 ns | 3.33 ns | 14.39 ns | 30.76 ns |
 | *RapidHash (`fast`)* | ❌ 37/46 | 1.06 ns | 2.80 ns | 3.63 ns | 16.29 ns | 30.68 ns |
 
-### Methodology & Fairness Notes
-- **Crates compared:** `xxhash-rust 0.8` (SIMD `xxh3` with NEON/AVX2 and inlined `0..=128 B`), `foldhash 0.2`, `rapidhash 4.5`, `rustc-hash 2.1` (unseeded `FxBuildHasher::hash_one` with no artificial extra seed write), `ahash 0.8`, `t1ha 0.1`, `fnv 1.0`.
-- **¹AHash on ARM64:** `ahash 0.8` falls back to its pure-software path on stable `aarch64` (it uses hardware AES on `x86_64`), so its throughput here is lower than on x86-64.
-- **Inlining:** `benches/throughput` uses a 5× unrolled `#[inline(never)]` loop with `black_box` on both slice and seed, shuffling input offsets across aligned and unaligned addresses. GxHash (`0..=128 B`), `xxhash-rust` (`0..=128 B`), `foldhash 0.2` (`0..=128 B`), and `rustc-hash` all inline their compact fast paths naturally; GxHash outlines `>128 B` (`compress_large` / `compress_16`). A Criterion-based throughput benchmark (`cargo bench --bench throughput_criterion`) is also provided.
-- **Quality failures:** `FxHash` fails strict bit-by-bit avalanche on `u64`, `4 B`, and `8 B` (`bias ≈ 0.49–0.50`) and is unseeded; `FoldHash (fast)` fails strict avalanche on `u64` and `4–128 B`; `RapidHash (fast)` fails strict avalanche and `collisions_powerset_bytes`.
+### Benchmark Notes
+- Crates compared: `xxhash-rust 0.8` (SIMD `xxh3` with NEON/AVX2 and inlined `0..=128 B`), `foldhash 0.2`, `rapidhash 4.5`, `rustc-hash 2.1` (unseeded `FxBuildHasher::hash_one` with no extra seed write), `ahash 0.8`, `t1ha 0.1`, `fnv 1.0`.
+- ¹ `ahash 0.8` falls back to pure software on stable `aarch64` (it uses hardware AES on `x86_64`), which explains the large gap between its ARM64 and x86-64 numbers.
+- `benches/throughput` uses a 5x unrolled `#[inline(never)]` loop with `black_box` on both slice and seed, shuffling input offsets across aligned and unaligned addresses. GxHash (`0..=128 B`), `xxhash-rust` (`0..=128 B`), `foldhash 0.2` (`0..=128 B`), and `rustc-hash` all inline their small-input fast paths; GxHash outlines `>128 B` (`compress_large` / `compress_16`). A Criterion-based throughput benchmark (`cargo bench --bench throughput_criterion`) is also included.
+- Quality failures: `FxHash` fails strict bit-by-bit avalanche on `u64`, 4 B, and 8 B (bias ~0.49 to 0.50) and is unseeded; `FoldHash (fast)` fails strict avalanche on `u64` and 4 to 128 B; `RapidHash (fast)` fails strict avalanche and `collisions_powerset_bytes`.
 
 ## Important Considerations
 
@@ -157,7 +148,7 @@ GxHash requires hardware AES and SIMD instructions, which are supported on most 
 - ARM / ARM64 processors with `AES` & `NEON`
 
 > **Warning**
-> Other platforms are not supported (there is no software fallback). GxHash will fail to compile on unsupported targets.
+> Other platforms (such as WebAssembly or RISC-V) are not supported and there is no software fallback. GxHash will fail to compile on unsupported targets (use a portable hash such as `foldhash` or `rapidhash` if you need those targets).
 
 If you build without the required target features enabled, compilation will fail with:
 ```
@@ -173,12 +164,12 @@ All generated hashes for a given major version of GxHash are stable and bit-for-
 The `Hasher` trait defines type-specific methods (`write_u32`, `write_u64`, etc.), allowing the implementation to avoid unknown-length overhead. Consequently, hashing four `u32` values via `GxHasher` returns a different hash than calling `gxhash128` on the same 16 bytes directly. Both APIs are independently stable within a major version.
 
 ### Safety & `unsafe` Usage
-Like other hardware-accelerated SIMD crates, GxHash uses `unsafe` for `core::arch` intrinsics (`AES`, `SSE2`/`AVX2`, `NEON`) and small inline-assembly helpers. For inputs shorter than 16 bytes, GxHash uses page-checked 16-byte SIMD loads via inline assembly (the same technique used in `glibc`'s `strlen`/`memcmp` and `simdjson`): a branch checks that the 16-byte load stays within the current 4 KiB memory page, falling back to an in-bounds end-aligned load near page boundaries, and unused lanes are masked off in registers. This path is tested against `mmap` guard pages, though note that memory-checking tools such as Miri or AddressSanitizer may flag wide page-guarded loads.
+Like other hardware-accelerated SIMD crates, GxHash uses `unsafe` for `core::arch` intrinsics (`AES`, `SSE2`/`AVX2`, `NEON`) and small inline-assembly helpers, so it cannot be used in `#![forbid(unsafe_code)]` codebases. For inputs shorter than 16 bytes, GxHash uses page-checked 16-byte SIMD loads via inline assembly (the same technique used in `glibc`'s `strlen`/`memcmp` and `simdjson`): a branch checks that the 16-byte load stays within the current 4 KiB memory page, falling back to an in-bounds end-aligned load near page boundaries, and unused lanes are masked off in registers. This path is tested against `mmap` guard pages, though note that memory-checking tools such as Miri or AddressSanitizer may flag wide page-guarded loads.
 
 ### Security
-GxHash is seeded (with randomized seeding in `GxBuildHasher::default()`), mixes the seed before absorbing input blocks (avoiding seed-independent compression collisions), uses a 128-bit internal state, and applies 2-round AES block separation up to 128 bytes. However, on larger inputs (`>128 B`) it uses 1 AES round per 16-byte block for maximum throughput, which still permits probabilistic differential multicollisions.
+GxHash is seeded (with randomized seeding in `GxBuildHasher::default()`), mixes the seed before absorbing input blocks (avoiding seed-independent compression collisions), uses a 128-bit internal state, and applies 2-round AES block separation up to 128 bytes. On larger inputs (`>128 B`), it uses 1 AES round per 16-byte block for maximum throughput, which still permits probabilistic differential multicollisions.
 
-GxHash is **not** a cryptographic hash function and should not be used where cryptographic security or hardened adversarial DoS resistance is required. For deterministic repeatability in `GxBuildHasher`, enable the `deterministic` feature (which disables random seeding).
+GxHash is not a cryptographic hash function and should not be used where cryptographic security or hardened adversarial DoS resistance is required (use `blake3`, `sha2`, or Rust's default `SipHash`). For deterministic repeatability in `GxBuildHasher`, enable the `deterministic` feature (which disables random seeding).
 
 ## Flags
 
@@ -200,9 +191,9 @@ On x86-64 CPUs supporting `AVX2` + `VAES` (stable Rust 1.89+), enables 256-bit w
 
 - Feel free to submit PRs.
 - Versioning:
-  - **Major:** hash stability breaking changes (output hashes change for the same input)
-  - **Minor:** API changes / removals
-  - **Patch:** new APIs, bug fixes, and stability-preserving performance improvements
+  - Major: hash stability breaking changes (output hashes change for the same input)
+  - Minor: API changes / removals
+  - Patch: new APIs, bug fixes, and stability-preserving performance improvements
 
 #### Useful profiling tools
 - [cargo-show-asm](https://github.com/pacak/cargo-show-asm) to inspect generated assembly (`cargo asm --rust --simplify --example hello_world hello_world::gxhash`).
