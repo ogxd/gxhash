@@ -2,10 +2,9 @@ use ahash::AHashSet;
 use criterion::{criterion_group, criterion_main, Criterion};
 use fnv::FnvHashSet;
 use gxhash::*;
-use twox_hash::xxh3;
 use std::hash::Hash;
 use std::collections::HashSet;
-use std::hash::{BuildHasherDefault, BuildHasher};
+use std::hash::BuildHasher;
 
 fn hashset_contains(c: &mut Criterion) {
     benchmark(c, "u32", 42u32);
@@ -32,8 +31,28 @@ fn benchmark<T>(c: &mut Criterion, name: &str, value: T)
         iterate(b, &value, &mut set);
     });
 
-    let mut set = HashSet::<T, BuildHasherDefault<xxh3::Hash64>>::default();
+    let mut set = HashSet::<T, xxhash_rust::xxh3::Xxh3Builder>::default();
     group.bench_function("XxHash (XXH3)", |b| {
+        iterate(b, &value, &mut set);
+    });
+
+    let mut set = HashSet::<T, rustc_hash::FxBuildHasher>::default();
+    group.bench_function("FxHash", |b| {
+        iterate(b, &value, &mut set);
+    });
+
+    let mut set = HashSet::<T, foldhash::fast::RandomState>::default();
+    group.bench_function("FoldHash (fast)", |b| {
+        iterate(b, &value, &mut set);
+    });
+
+    let mut set = HashSet::<T, foldhash::quality::RandomState>::default();
+    group.bench_function("FoldHash (quality)", |b| {
+        iterate(b, &value, &mut set);
+    });
+
+    let mut set = HashSet::<T, rapidhash::fast::RandomState>::default();
+    group.bench_function("RapidHash (fast)", |b| {
         iterate(b, &value, &mut set);
     });
 

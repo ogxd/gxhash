@@ -16,13 +16,13 @@ jobs:
       matrix:
         include:
         - name: "aarch64"
-          runner: "buildjet-2vcpu-ubuntu-2204-arm"
+          runner: "ubuntu-24.04-arm"
           hybrid: false
         - name: "x86_64"
-          runner: "buildjet-2vcpu-ubuntu-2204"
+          runner: "ubuntu-latest"
           hybrid: false
         - name: "x86_64-hybrid"
-          runner: "buildjet-2vcpu-ubuntu-2204"
+          runner: "ubuntu-latest"
           hybrid: true
 
     runs-on: ${{ matrix.runner }}
@@ -31,53 +31,34 @@ jobs:
     - uses: actions/checkout@v4
 
     - name: Update rust
-      run: rustup update
-
-    - name: Switch to nightly rust
-      if: ${{ matrix.hybrid == true }}
-      run: rustup default nightly
+      run: rustup update stable
 
     - name: Info
       run: |
-        cat /proc/cpuinfo | grep 'model name' | uniq
+        lscpu | grep -E 'Model name|Architecture|Flags' || cat /proc/cpuinfo | grep 'model name' | uniq
         cargo rustc -- --version
 
-    - name: Benchmark
-      run: cargo bench --bench throughput --features bench-plot
+    - name: Verify unit tests & parity
       if: ${{ matrix.hybrid == false }}
+      run: cargo test --release --lib
 
-    - name: Benchmark (hybrid)
-      run: cargo bench --bench throughput --features bench-plot,hybrid
+    - name: Verify unit tests & parity (hybrid)
       if: ${{ matrix.hybrid == true }}
+      run: cargo test --release --lib --features hybrid
 
-    - uses: actions/upload-artifact@v4
-      with:
-        name: artifact-${{ matrix.name }}
-        path: benches/throughput/${{ matrix.name }}.svg
-        overwrite: true
+    - name: Benchmark throughput
+      if: ${{ matrix.hybrid == false }}
+      run: |
+        echo "### Throughput (${{ matrix.name }})" >> "$GITHUB_STEP_SUMMARY"
+        cargo bench --bench throughput --features bench-md | tee -a "$GITHUB_STEP_SUMMARY"
 
-  commit:
-    name: Commit & Push
-    runs-on: buildjet-2vcpu-ubuntu-2204
-    needs: [benchmark]
+    - name: Benchmark throughput (hybrid)
+      if: ${{ matrix.hybrid == true }}
+      run: |
+        echo "### Throughput (${{ matrix.name }})" >> "$GITHUB_STEP_SUMMARY"
+        cargo bench --bench throughput --features bench-md,hybrid | tee -a "$GITHUB_STEP_SUMMARY"
 
-    permissions:
-      contents: write
-
-    steps:
-    - uses: actions/checkout@v4
-    
-    - name: Download Benchmark Results
-      uses: actions/download-artifact@v4
-      with:
-        path: benches/throughput
-        merge-multiple: true
-
-    - name: Commit & Push Benchmark Results
-      uses: stefanzweifel/git-auto-commit-action@v5
-      with:
-        file_pattern: '*.svg'
-        commit_message: Update Benchmark Results
-        commit_user_name: Benchmark Bot
-        commit_user_email: benchmark-bot@noreply.com
-        commit_author: Benchmark Bot <benchmark-bot@noreply.com>
+    - name: Benchmark HashSet
+      if: ${{ matrix.hybrid == false }}
+      run: |
+        cargo bench --bench hashset -- --warm-up-time 0.5 --measurement-time 1 --sample-size 40 "HashSet/(u64|small string|medium string|large string|huge string)/(GxHash|FxHash|FoldHash|RapidHash|XxHash|AHash|Default)"

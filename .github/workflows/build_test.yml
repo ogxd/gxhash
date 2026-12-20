@@ -36,10 +36,6 @@ jobs:
     - name: Update rust
       run: rustup update
 
-    - name: Switch to nightly rust
-      if: ${{ matrix.hybrid == true }}
-      run: rustup default nightly
-
     - name: Info
       run: |
         cat /proc/cpuinfo | grep 'model name' | uniq

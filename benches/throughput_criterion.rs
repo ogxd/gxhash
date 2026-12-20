@@ -50,20 +50,37 @@ fn benchmark_all(c: &mut Criterion) {
         gxhash64(data, seed as i64)
     });
 
-    // XxHash (twox-hash)
+    // XxHash (XXH3, SIMD-accelerated via xxhash-rust)
     benchmark(&mut group, slice, "XxHash (XXH3)", |data: &[u8], seed: i32| -> u64 {
-        twox_hash::xxh3::hash64_with_seed(data, seed as u64)
+        xxhash_rust::xxh3::xxh3_64_with_seed(data, seed as u64)
     });
 
-    // FoldHash
-    let foldhash_hasher: foldhash::quality::RandomState = foldhash::quality::RandomState::default();
-    benchmark(&mut group, slice, "FoldHash", |data: &[u8], _: i32| -> u64 {
-        foldhash_hasher.hash_one(data)
+    // FoldHash (fast & quality)
+    let foldhash_fast = foldhash::fast::RandomState::default();
+    benchmark(&mut group, slice, "FoldHash (fast)", |data: &[u8], _: i32| -> u64 {
+        foldhash_fast.hash_one(data)
     });
 
-    // AHash
-    benchmark(&mut group, slice, "AHash", |data: &[u8], seed: i32| -> u64 {
-        let ahash_hasher = ahash::RandomState::with_seeds(seed as u64, 0, 0, 0);
+    let foldhash_quality = foldhash::quality::RandomState::default();
+    benchmark(&mut group, slice, "FoldHash (quality)", |data: &[u8], _: i32| -> u64 {
+        foldhash_quality.hash_one(data)
+    });
+
+    // RapidHash (fast)
+    let rapidhash_fast = rapidhash::fast::RandomState::default();
+    benchmark(&mut group, slice, "RapidHash (fast)", |data: &[u8], _: i32| -> u64 {
+        rapidhash_fast.hash_one(data)
+    });
+
+    // FxHash (rustc-hash)
+    let fx_hasher = rustc_hash::FxBuildHasher::default();
+    benchmark(&mut group, slice, "FxHash (rustc_hash)", |data: &[u8], _: i32| -> u64 {
+        fx_hasher.hash_one(data)
+    });
+
+    // AHash (construct RandomState outside the timed closure)
+    let ahash_hasher = ahash::RandomState::with_seed(42);
+    benchmark(&mut group, slice, "AHash", |data: &[u8], _: i32| -> u64 {
         ahash_hasher.hash_one(data)
     });
 

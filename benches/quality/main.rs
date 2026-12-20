@@ -6,14 +6,16 @@ fn main() {
     // Hash functions that pass the quality tests ✅
     bench_hasher_quality::<gxhash::GxBuildHasher>("GxHash");
     bench_hasher_quality::<std::collections::hash_map::RandomState>("Default");
-	bench_hasher_quality::<BuildHasherDefault<rustc_hash::FxHasher>>("FxHash (rustc_hash)");
-    bench_hasher_quality::<twox_hash::xxh3::RandomHashBuilder64>("XxHash (XXH3)");
+    bench_hasher_quality::<xxhash_rust::xxh3::Xxh3Builder>("XxHash (XXH3)");
     bench_hasher_quality::<ahash::RandomState>("AHash");
     bench_hasher_quality::<t1ha::T1haBuildHasher>("T1ha");
+    bench_hasher_quality::<foldhash::quality::RandomState>("FoldHash (quality)");
 
-    // Hash functions that don't pass the quality tests ❌
+    // Hash functions that fail one or more quality tests ❌
+    bench_hasher_quality::<BuildHasherDefault<rustc_hash::FxHasher>>("FxHash (rustc_hash)");
+    bench_hasher_quality::<foldhash::fast::RandomState>("FoldHash (fast)");
+    bench_hasher_quality::<rapidhash::fast::RandomState>("RapidHash (fast)");
     bench_hasher_quality::<fnv::FnvBuildHasher>("FNV-1a");
-    bench_hasher_quality::<foldhash::quality::RandomState>("FoldHash");
 }
 
 macro_rules! check {
@@ -40,6 +42,13 @@ fn bench_hasher_quality<B>(name: &str)
     check!(avalanche::<B, 32>());
     check!(avalanche::<B, 128>());
     check!(avalanche::<B, 512>());
+
+    check!(avalanche_full_u64::<B>());
+    check!(avalanche_full::<B, 4>());
+    check!(avalanche_full::<B, 8>());
+    check!(avalanche_full::<B, 16>());
+    check!(avalanche_full::<B, 32>());
+    check!(avalanche_full::<B, 128>());
 
     check!(distribution_values::<B, 4>(128 * 128));
     check!(distribution_values::<B, 16>(128 * 128));
@@ -340,6 +349,93 @@ fn avalanche_iterations<B, const N: usize>(iterations: usize) -> f64
     let score = (1.0 - 2.0 * (scores_sum / count as f64)).abs();
 
     score
+}
+
+// Strict Avalanche Criterion (full bit-by-bit input->output flip matrix).
+// Checks the worst-case bias across every (input_bit, output_bit) pair:
+// |P(out_bit flips | in_bit flipped) - 0.5|.
+// At 10,000 samples, sigma = 0.005 so a 0.05 threshold is 10 sigma (FP < 1e-18).
+const FULL_AVALANCHE_ITERATIONS: usize = 10_000;
+const FULL_AVALANCHE_THRESHOLD: f64 = 0.05;
+
+fn avalanche_full_u64<B>() -> f64
+    where B : BuildHasher + Default
+{
+    let build_hasher = B::default();
+    let mut rng = rand::thread_rng();
+    let mut counts = [[0u32; 64]; 64];
+
+    for _ in 0..FULL_AVALANCHE_ITERATIONS {
+        let input: u64 = rng.gen();
+        let h0 = build_hasher.hash_one(black_box(input));
+        for in_bit in 0..64 {
+            let h1 = build_hasher.hash_one(black_box(input ^ (1u64 << in_bit)));
+            let mut diff = h0 ^ h1;
+            while diff != 0 {
+                let ob = diff.trailing_zeros() as usize;
+                counts[in_bit][ob] += 1;
+                diff &= diff - 1;
+            }
+        }
+    }
+
+    let mut max_bias = 0.0f64;
+    for row in &counts {
+        for &c in row {
+            let bias = (c as f64 / FULL_AVALANCHE_ITERATIONS as f64 - 0.5).abs();
+            if bias > max_bias {
+                max_bias = bias;
+            }
+        }
+    }
+
+    if max_bias <= FULL_AVALANCHE_THRESHOLD { 0.0 } else { round_to_decimal(max_bias, 4) }
+}
+
+fn avalanche_full<B, const N: usize>() -> f64
+    where B : BuildHasher + Default
+{
+    let build_hasher = B::default();
+    let mut rng = rand::thread_rng();
+    let n_bits = N * 8;
+    let mut counts = vec![[0u32; 64]; n_bits];
+    let mut input = [0u8; N];
+
+    for _ in 0..FULL_AVALANCHE_ITERATIONS {
+        rng.fill(&mut input[..]);
+        let mut h = build_hasher.build_hasher();
+        h.write(black_box(&input));
+        let h0 = h.finish();
+
+        for in_bit in 0..n_bits {
+            let byte = in_bit / 8;
+            let mask = 1u8 << (in_bit % 8);
+            input[byte] ^= mask;
+            let mut h = build_hasher.build_hasher();
+            h.write(black_box(&input));
+            let h1 = h.finish();
+            input[byte] ^= mask;
+
+            let mut diff = h0 ^ h1;
+            while diff != 0 {
+                let ob = diff.trailing_zeros() as usize;
+                counts[in_bit][ob] += 1;
+                diff &= diff - 1;
+            }
+        }
+    }
+
+    let mut max_bias = 0.0f64;
+    for row in &counts {
+        for &c in row {
+            let bias = (c as f64 / FULL_AVALANCHE_ITERATIONS as f64 - 0.5).abs();
+            if bias > max_bias {
+                max_bias = bias;
+            }
+        }
+    }
+
+    if max_bias <= FULL_AVALANCHE_THRESHOLD { 0.0 } else { round_to_decimal(max_bias, 4) }
 }
 
 fn distribution_bits<B, const N: usize>() -> f64

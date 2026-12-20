@@ -21,8 +21,28 @@ pub unsafe fn create_seed(seed: i64) -> State {
 }
 
 #[inline(always)]
+pub unsafe fn seed_with_len(seed: State, len: usize) -> State {
+    vreinterpretq_s8_u64(vsetq_lane_u64(len as u64, vreinterpretq_u64_s8(seed), 1))
+}
+
+#[inline(always)]
+pub unsafe fn dup_u8(x: u8) -> State {
+    vdupq_n_s8(x as i8)
+}
+
+#[inline(always)]
+pub unsafe fn xor3(a: State, b: State, c: State) -> State {
+    veorq_s8(veorq_s8(a, b), c)
+}
+
+#[inline(always)]
 pub unsafe fn load_unaligned(p: *const State) -> State {
     vld1q_s8(p as *const i8)
+}
+
+#[inline(always)]
+pub unsafe fn indices_vec() -> State {
+    vreinterpretq_s8_u8(vld1q_u8([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].as_ptr()))
 }
 
 #[inline(always)]
@@ -33,8 +53,8 @@ pub unsafe fn get_partial_safe(data: *const State, len: usize) -> State {
     // and indices beyond 15 pick the padding from the second table register.
     let end_vector: uint8x16_t;
     let start = (data as *const u8).add(len).sub(VECTOR_SIZE);
-    core::arch::asm!("ld1 {{v0.16b}}, [{start}]", start = in(reg) start, out("v0") end_vector, options(nostack, preserves_flags, readonly));
-    let indices = vld1q_u8([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15].as_ptr());
+    core::arch::asm!("ldr {v:q}, [{start}]", start = in(reg) start, v = out(vreg) end_vector, options(nostack, preserves_flags, readonly));
+    let indices = vreinterpretq_u8_s8(indices_vec());
     let shifted_indices = vaddq_u8(indices, vdupq_n_u8((VECTOR_SIZE - len) as u8));
     let table = uint8x16x2_t(end_vector, vdupq_n_u8(len as u8));
     vreinterpretq_s8_u8(vqtbl2q_u8(table, shifted_indices))
@@ -44,17 +64,13 @@ pub unsafe fn get_partial_safe(data: *const State, len: usize) -> State {
 pub unsafe fn get_partial_unsafe(data: *const State, len: usize) -> State {
     // May read out-of-bound, BUT we use inline assembly to ensure we can control the behavior
     // and prevent the compiler from doing any kind of optimization that might change the behavior.
-    let mut oob_vector: State;
-    core::arch::asm!("ld1 {{v0.16b}}, [{data}]", data = in(reg) data, out("v0") oob_vector, options(nostack, preserves_flags, readonly));
-    // The mask of the input bytes is a window over a table, which saves a vector op and a vector register
-    let mask = vld1q_u8(PARTIAL_MASKS.as_ptr().add(VECTOR_SIZE - len));
+    let oob_vector: State;
+    core::arch::asm!("ldr {v:q}, [{data}]", data = in(reg) data, v = out(vreg) oob_vector, options(nostack, preserves_flags, readonly));
+    let len_vec = vdupq_n_u8(len as u8);
+    let mask = vcgtq_u8(len_vec, vreinterpretq_u8_s8(indices_vec()));
     // Input bytes, followed by padding bytes set to the input length
-    vbslq_s8(mask, oob_vector, vdupq_n_s8(len as i8))
+    vbslq_s8(mask, oob_vector, vreinterpretq_s8_u8(len_vec))
 }
-
-const PARTIAL_MASKS: [u8; 2 * VECTOR_SIZE] = [
-    0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
 #[inline(always)]
 // See https://blog.michaelbrase.com/2018/05/08/emulating-x86-aes-intrinsics-on-armv8-a
@@ -65,15 +81,6 @@ pub unsafe fn aes_encrypt(data: State, keys: State) -> State {
     let mixed = vaesmcq_u8(encrypted);
     // Xor keys
     vreinterpretq_s8_u8(veorq_u8(mixed, vreinterpretq_u8_s8(keys)))
-}
-
-#[inline(always)]
-// See https://blog.michaelbrase.com/2018/05/08/emulating-x86-aes-intrinsics-on-armv8-a
-pub unsafe fn aes_encrypt_last(data: State, keys: State) -> State {
-    // Encrypt
-    let encrypted = vaeseq_u8(vreinterpretq_u8_s8(data), vdupq_n_u8(0));
-    // Xor keys
-    vreinterpretq_s8_u8(veorq_u8(encrypted, vreinterpretq_u8_s8(keys)))
 }
 
 // Lane primitives: a chain lane_start, lane_absorb*, lane_end computes F(..F(F(key ^ b0) ^ b1).. ^ bn),
@@ -95,27 +102,45 @@ pub unsafe fn lane_absorb(mut lane: State, block: State) -> State {
     lane
 }
 
+// Non-asm variant for straight-line (non-loop) code so LLVM's InlineCost stays tiny.
+#[inline(always)]
+pub unsafe fn lane_absorb_inline(lane: State, block: State) -> State {
+    vreinterpretq_s8_u8(vaesmcq_u8(vaeseq_u8(vreinterpretq_u8_s8(lane), vreinterpretq_u8_s8(block))))
+}
+
+// Pure-intrinsic 2-round finalizer for GxHasher::finish, enabling LLVM to constant-fold KEYS across write_u* + finish.
+#[cfg(feature = "std")]
+#[inline(always)]
+pub unsafe fn finalize_2_pure(hash: State, key: State) -> State {
+    let h = vaesmcq_u8(vaeseq_u8(vreinterpretq_u8_s8(hash), vreinterpretq_u8_s8(key)));
+    vreinterpretq_s8_u8(vaeseq_u8(h, vdupq_n_u8(0)))
+}
+
+// Fully pinned 2-round lane finalizer: Last(F(lane_end(lane) ^ k1) ^ k2).
+// On ARM64 lane_end is a no-op; bit-for-bit identical to x86 finalize_lane_2_keys.
+#[inline(always)]
+pub unsafe fn finalize_lane_2_keys(mut hash: State, k1: State, k2: State) -> State {
+    core::arch::asm!(
+        "aese {h:v}.16b, {k1:v}.16b",
+        "aesmc {h:v}.16b, {h:v}.16b",
+        "aese {h:v}.16b, {k2:v}.16b",
+        h = inout(vreg) hash,
+        k1 = in(vreg) k1,
+        k2 = in(vreg) k2,
+        options(pure, nomem, nostack, preserves_flags)
+    );
+    hash
+}
+
+// Single Last round: Last(hash) with zero key.
+#[inline(always)]
+pub unsafe fn aes_last_zero(hash: State) -> State {
+    vreinterpretq_s8_u8(vaeseq_u8(vreinterpretq_u8_s8(hash), vdupq_n_u8(0)))
+}
+
 #[inline(always)]
 pub unsafe fn lane_end(lane: State) -> State {
     lane
-}
-
-// Ends a lane and xors x to it. The result is the xor of the returned pair: on ARM, the xor is deferred so that
-// it can be done by the AESE of the next round, as AESE xors its operands.
-#[inline(always)]
-pub unsafe fn lane_end_xor(lane: State, x: State) -> (State, State) {
-    (lane, x)
-}
-
-// aes_encrypt(data ^ pending, keys). Pins the result to the data register: AESE xors its operands, so LLVM may
-// otherwise write the result in the register of pending, which is then lost if it is a reused constant.
-#[inline(always)]
-pub unsafe fn aes_encrypt_xor(mut data: State, pending: State, keys: State) -> State {
-    core::arch::asm!(
-        "aese {data:v}.16b, {pending:v}.16b",
-        "aesmc {data:v}.16b, {data:v}.16b",
-        data = inout(vreg) data, pending = in(vreg) pending, options(pure, nomem, nostack, preserves_flags));
-    veorq_s8(data, keys)
 }
 
 #[inline(always)]
@@ -123,6 +148,7 @@ pub unsafe fn xor(a: State, b: State) -> State {
     veorq_s8(a, b)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_len(len: usize) -> State {
     load_u64(len as u64)
@@ -134,21 +160,25 @@ pub unsafe fn ld(array: *const u32) -> State {
 }
 
 // Values are loaded in the lowest bits of the vector, the rest being zeroes.
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u8(x: u8) -> State {
     load_u64(x as u64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u16(x: u16) -> State {
     load_u64(x as u64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u32(x: u32) -> State {
     load_u64(x as u64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u64(x: u64) -> State {
     // fmov zeroes the upper half of the vector. LLVM otherwise emits a movi + mov pair for this.
@@ -157,32 +187,38 @@ pub unsafe fn load_u64(x: u64) -> State {
     v
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_u128(x: u128) -> State {
     let ptr = &x as *const u128 as *const i8;
     vld1q_s8(ptr)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i8(x: i8) -> State {
     load_u8(x as u8)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i16(x: i16) -> State {
     load_u16(x as u16)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i32(x: i32) -> State {
     load_u32(x as u32)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i64(x: i64) -> State {
     load_u64(x as u64)
 }
 
+#[cfg(feature = "std")]
 #[inline(always)]
 pub unsafe fn load_i128(x: i128) -> State {
     load_u128(x as u128)
