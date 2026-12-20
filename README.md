@@ -167,7 +167,7 @@ default-features = false
 Disables random seeding in `GxBuildHasher::default()`, producing deterministic hashes across runs (disables basic DoS mitigation).
 
 ### `hybrid` (experimental)
-On x86-64 CPUs supporting `AVX2` + `VAES`, enables 256-bit wide SIMD lanes for large inputs (`>2 KiB`) while preserving bit-for-bit identical hashes.
+On x86-64 CPUs supporting `AVX2` + `VAES` (stable Rust 1.89+), enables 256-bit wide SIMD lanes for inputs `>128 B` while preserving bit-for-bit identical hashes.
 
 ## Contributing
 

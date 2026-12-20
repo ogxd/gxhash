@@ -58,9 +58,6 @@ jobs:
     - name: Build
       run: cargo build --release --target ${{ matrix.target }}
 
-    - name: Switch to nightly rust
-      run: rustup default nightly
-
     - name: Build Hybrid
       continue-on-error: ${{ matrix.allow_failure_hybrid }}
       run: cargo build --release --features hybrid --target ${{ matrix.target }}

@@ -33,10 +33,6 @@ jobs:
     - name: Update rust
       run: rustup update stable
 
-    - name: Switch to nightly rust
-      if: ${{ matrix.hybrid == true }}
-      run: rustup toolchain install nightly --profile minimal && rustup default nightly
-
     - name: Info
       run: |
         lscpu | grep -E 'Model name|Architecture|Flags' || cat /proc/cpuinfo | grep 'model name' | uniq

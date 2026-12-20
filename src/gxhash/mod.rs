@@ -65,10 +65,10 @@ pub(crate) unsafe fn gxhash_raw(input: &[u8], seed: State) -> State {
             cold_path();
             create_empty()
         };
-        let hash = lane_end(lane_start(seed, block));
+        let lane = lane_start(seed, block);
         // Pass `dup_u8(len)` directly into Round 3's free AESE/AESENC key slot:
-        // Last(F(hash ^ KEYS[0]) ^ dup_u8(len)) separates all lengths 0..=16 with ZERO extra eor!
-        return finalize_2_keys(hash, ld(KEYS.as_ptr()), dup_u8(len as u8));
+        // Last(F(F(seed ^ block) ^ KEYS[0]) ^ dup_u8(len)) separates all lengths 0..=16 with ZERO extra eor/vpxor!
+        return finalize_lane_2_keys(lane, ld(KEYS.as_ptr()), dup_u8(len as u8));
     }
 
     if len <= VECTOR_SIZE * 8 {
@@ -83,13 +83,13 @@ pub(crate) unsafe fn gxhash_raw(input: &[u8], seed: State) -> State {
             let mut a = lane_start(seed_len, load_unaligned(ptr));
             a = absorb_after_two_rounds(a, load_unaligned(end.sub(1)), len_vec);
             if len <= VECTOR_SIZE * 2 {
-                return finalize_2_keys(lane_end(a), keys0, len_vec);
+                return finalize_lane_2_keys(a, keys0, len_vec);
             }
             a = absorb_after_two_rounds(a, load_unaligned(ptr.add(1)), len_vec);
             if len > VECTOR_SIZE * 3 {
                 a = absorb_after_two_rounds(a, load_unaligned(end.sub(2)), len_vec);
             }
-            finalize_2_keys(lane_end(a), keys0, len_vec)
+            finalize_lane_2_keys(a, keys0, len_vec)
         } else {
             let k_len = xor(len_vec, keys0);
             let hash = compress_65_to_128(ptr, len, seed_len, k_len);
@@ -109,23 +109,23 @@ pub(crate) unsafe fn compress_all_hasher(input: &[u8], state: State) -> State {
 
     if len <= VECTOR_SIZE {
         let len_vec = dup_u8(len as u8);
-        let prepared = lane_end(lane_start(state, xor(ld(KEYS.as_ptr()), len_vec)));
+        let prepared = lane_start(state, xor(ld(KEYS.as_ptr()), len_vec));
         let block = if len != 0 {
             get_partial(ptr, len)
         } else {
             cold_path();
             create_empty()
         };
-        return lane_end(lane_start(prepared, block));
+        return lane_end(lane_absorb_inline(prepared, block));
     }
 
     if len <= VECTOR_SIZE * 8 {
         let len_vec = dup_u8(len as u8);
         let k_len = xor(ld(KEYS.as_ptr()), len_vec);
-        let prepared = lane_end(lane_start(state, k_len));
         if len <= VECTOR_SIZE * 4 {
-            compress_upto_64(ptr, len, prepared, k_len)
+            compress_upto_64(ptr, len, lane_start(state, k_len), k_len)
         } else {
+            let prepared = lane_end(lane_start(state, k_len));
             compress_65_to_128(ptr, len, prepared, k_len)
         }
     } else {
@@ -163,9 +163,9 @@ unsafe fn merge_4_chain_inline(lanes: [State; 4], key: State) -> State {
 // Uses 2 rounds between consecutive blocks so sparse differences (even 6-8 bit pairwise) can never cancel.
 #[cfg(feature = "std")]
 #[inline(always)]
-unsafe fn compress_upto_64(ptr: *const State, len: usize, seed: State, spacer: State) -> State {
+unsafe fn compress_upto_64(ptr: *const State, len: usize, prepared_lane: State, spacer: State) -> State {
     let end = ptr.cast::<u8>().add(len).cast::<State>();
-    let mut a = lane_start(seed, load_unaligned(ptr));
+    let mut a = lane_absorb_inline(prepared_lane, load_unaligned(ptr));
     a = absorb_after_two_rounds(a, load_unaligned(end.sub(1)), spacer);
     if len > VECTOR_SIZE * 2 {
         a = absorb_after_two_rounds(a, load_unaligned(ptr.add(1)), spacer);
@@ -193,6 +193,7 @@ pub(crate) unsafe fn merge_4_chain(lanes: [State; 4]) -> State {
 }
 
 // Fused 8-lane merge: 4 parallel level-1 folds + 4-lane chain (total 8 AES rounds, leaving every lane >= 2 full rounds).
+#[cfg(not(all(feature = "hybrid", any(target_arch = "x86", target_arch = "x86_64"))))]
 #[inline(always)]
 unsafe fn merge_8_fused(lanes: [State; 8]) -> State {
     let m = [
@@ -231,6 +232,7 @@ unsafe extern "C" fn compress_large<const GXHASH: bool>(ptr: *const State, len: 
     if GXHASH { aes_last_zero(hash) } else { hash }
 }
 
+#[cfg(not(all(feature = "hybrid", any(target_arch = "x86", target_arch = "x86_64"))))]
 #[inline(always)]
 unsafe fn compress_lanes_4(ptr: *const State, len: usize, seed: State) -> State {
     const L: usize = 4;
@@ -252,6 +254,7 @@ unsafe fn compress_lanes_4(ptr: *const State, len: usize, seed: State) -> State 
     merge_4_chain(lanes)
 }
 
+#[cfg(not(all(feature = "hybrid", any(target_arch = "x86", target_arch = "x86_64"))))]
 #[inline(always)]
 unsafe fn compress_lanes_8(ptr: *const State, len: usize, seed: State) -> State {
     const L: usize = 8;

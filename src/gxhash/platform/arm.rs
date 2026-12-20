@@ -116,10 +116,10 @@ pub unsafe fn finalize_2_pure(hash: State, key: State) -> State {
     vreinterpretq_s8_u8(vaeseq_u8(h, vdupq_n_u8(0)))
 }
 
-// Fully pinned 2-round finalizer: Last(F(hash ^ k1) ^ k2).
-// Bit-for-bit identical to x86 `_mm_aesenclast_si128(_mm_aesenc_si128(hash ^ k1, k2), 0)`.
+// Fully pinned 2-round lane finalizer: Last(F(lane_end(lane) ^ k1) ^ k2).
+// On ARM64 lane_end is a no-op; bit-for-bit identical to x86 finalize_lane_2_keys.
 #[inline(always)]
-pub unsafe fn finalize_2_keys(mut hash: State, k1: State, k2: State) -> State {
+pub unsafe fn finalize_lane_2_keys(mut hash: State, k1: State, k2: State) -> State {
     core::arch::asm!(
         "aese {h:v}.16b, {k1:v}.16b",
         "aesmc {h:v}.16b, {h:v}.16b",
