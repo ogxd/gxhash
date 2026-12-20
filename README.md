@@ -25,7 +25,7 @@
 ## Features
 
 ### Extreme Speed 🚀
-GxHash achieves leading throughput across both tiny keys and multi-kilobyte buffers through hardware AES instructions, high instruction-level parallelism (up to 16 parallel lanes), compact inlined machine code (`0..=128 B` fast path), and [carefully guarded page-aligned SIMD reads](https://ogxd.github.io/articles/unsafe-read-beyond-of-death/).
+GxHash achieves leading throughput across both tiny keys and multi-kilobyte buffers through hardware AES instructions, high instruction-level parallelism (up to 16 parallel lanes), compact inlined machine code (`0..=128 B` fast path), and page-checked 16-byte SIMD loads.
 
 See the [Benchmarks](#benchmarks) section for full throughput, `HashSet`, and quality tables.
 
@@ -145,8 +145,8 @@ All generated hashes for a given major version of GxHash are stable and bit-for-
 ### Consistency of Hashes When Using the `Hasher` Trait
 The `Hasher` trait defines type-specific methods (`write_u32`, `write_u64`, etc.), allowing the implementation to avoid unknown-length overhead. Consequently, hashing four `u32` values via `GxHasher` returns a different hash than calling `gxhash128` on the same 16 bytes directly. Both APIs are independently stable within a major version.
 
-### Unsafety
-To achieve this level of performance, GxHash uses `unsafe` code, inline assembly, and [page-checked out-of-bounds SIMD loads](https://ogxd.github.io/articles/unsafe-read-beyond-of-death/). It is tested against guard-page `mmap` boundaries, but is intended for performance-critical applications rather than `#![forbid(unsafe_code)]` environments.
+### Safety & `unsafe` Usage
+Like other hardware-accelerated SIMD crates, GxHash uses `unsafe` for `core::arch` intrinsics (`AES`, `SSE2`/`AVX2`, `NEON`) and small inline-assembly helpers. For inputs shorter than 16 bytes, GxHash uses page-checked 16-byte SIMD loads via inline assembly (the same technique used in `glibc`'s `strlen`/`memcmp` and `simdjson`): a branch checks that the 16-byte load stays within the current 4 KiB memory page, falling back to an in-bounds end-aligned load near page boundaries, and unused lanes are masked off in registers. This path is tested against `mmap` guard pages, though note that memory-checking tools such as Miri or AddressSanitizer may flag wide page-guarded loads.
 
 ### Security
 GxHash is seeded (with randomized seeding in `GxBuildHasher::default()`), mixes the seed before absorbing input blocks (avoiding seed-independent compression collisions), uses a 128-bit internal state, and applies 2-round AES block separation up to 128 bytes. However, on larger inputs (`>128 B`) it uses 1 AES round per 16-byte block for maximum throughput, which still permits probabilistic differential multicollisions.
