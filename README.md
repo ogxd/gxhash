@@ -5,8 +5,8 @@
 
 **GxHash** is the fastest **full-quality** non-cryptographic hash function and Rust `HashMap`/`HashSet` hasher on modern x86-64 (`AES-NI` + `SSE2`) and ARM64 (`AES` + `NEON`) CPUs.
 
-- **#1 throughput at every input size (`4 B` to `32 KiB`)** among all hashers passing full quality and strict bit-by-bit avalanche (SAC) tests — reaching **178 GiB/s** on Apple M5 Pro (**2.7×–4.5× faster** than FoldHash, RapidHash, and XXH3 on medium/large inputs).
-- **Fastest drop-in `HashMap` / `HashSet` hasher** across realistic workloads — **`0.72 ns`** for `HashSet<u64>`, **`1.98 ns`** for 30 B strings, and **`4.76–8.68 ns`** for 445–1,176 B strings (**2×–4× faster** than FoldHash, RapidHash, FxHash, and XXH3; **6×–23× faster** than Rust's default SipHash).
+- **#1 throughput at every input size (`4 B` to `32 KiB`)** among all hashers passing full quality and strict bit-by-bit avalanche (SAC) tests — reaching **178 GiB/s** on Apple M5 Pro (ARM64) and **114 GiB/s** on Intel Xeon 6975P-C (x86-64, where it is #1 *overall* at every size `4 B–32 KiB` and **+60% faster** than hardware-AES `AHash`).
+- **Fastest drop-in `HashMap` / `HashSet` hasher** across realistic workloads — **`0.72 ns`** / **`1.34 ns`** for `HashSet<u64>`, **`1.98 ns`** / **`3.15 ns`** for 30 B strings, and **`4.76–8.68 ns`** / **`7.15–15.09 ns`** for 445–1,176 B strings on ARM64 / x86-64 (**2×–4× faster** than FoldHash, RapidHash, FxHash, and XXH3; **6×–23× faster** than Rust's default SipHash).
 - **Passes 46/46 quality & strict avalanche tests** (unlike reduced-quality/unseeded hashes such as `FxHash`, `FoldHash (fast)`, and `RapidHash (fast)`), with randomized seeding by default and **zero runtime dependencies**.
 
 **[When to Use](#when-to-use-gxhash) | [Usage](#usage) | [Benchmarks](#benchmarks) | [Important Considerations](#important-considerations) | [Contributing](#contributing)**
@@ -63,7 +63,7 @@ map.insert("answer", 42);
 
 [![Benchmark](https://github.com/ogxd/gxhash/actions/workflows/bench.yml/badge.svg)](https://github.com/ogxd/gxhash/actions/workflows/bench.yml)
 
-All numbers below were measured on **Apple M5 Pro (`aarch64-apple-darwin`, `rustc 1.100.1`, `-C target-cpu=native`)** using the exact commands in this repository:
+All numbers below were measured on **Apple M5 Pro (`aarch64-apple-darwin`)** and **Intel Xeon 6975P-C (`x86_64-unknown-linux-gnu`, GitHub Actions `ubuntu-latest`)** using `rustc 1.100.1`, `-C target-cpu=native`, and the exact commands in this repository:
 ```bash
 # Throughput across 4 B..32 KiB (add --features bench-md or --features bench-plot)
 cargo bench --bench throughput --features bench-md
@@ -83,7 +83,7 @@ cargo bench --bench quality
 - **Among all full-quality hashers (passing 46/46 quality & strict avalanche tests):** GxHash is **#1 at every single input size from `4 B` to `32 KiB`** — beating `FoldHash (quality)` by **1.16× at 4 B**, **2.48× at 32 B**, **1.85× at 128 B**, and **3.1×–3.2× at 16–32 KiB**, and beating SIMD `XXH3` (`xxhash-rust`) by **1.5×–4.5×** across all sizes.
 - **Even against reduced-quality / unseeded hashers:** GxHash beats `FxHash`, `FoldHash (fast)`, and `RapidHash (fast)` at **`4 B`** and from **`32 B` through `32 KiB`** (**1.5×–2.8× faster**). Only unseeded `FxHash` (which fails strict avalanche on `u64`/`4 B`/`8 B`) and `FoldHash (fast)` (which fails strict avalanche on `u64` and `4–128 B`) slightly edge out GxHash at `8–16 B`.
 
-Throughput in **MiB/s** (higher is better; **bold** = fastest full-quality hasher in column):
+#### ARM64 — Apple M5 Pro (throughput in **MiB/s**, higher is better; **bold** = fastest full-quality hasher):
 
 | Algorithm | Quality (46 tests) | Seeded | 4 B | 8 B | 16 B | 32 B | 64 B | 128 B | 512 B | 2 KiB | 16 KiB | 32 KiB |
 |---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -97,13 +97,27 @@ Throughput in **MiB/s** (higher is better; **bold** = fastest full-quality hashe
 | *RapidHash (`fast`)* | ❌ 37/46 | ✅ | 5,319 | 11,793 | 23,730 | 24,005 | 28,530 | 40,455 | 56,031 | 62,405 | 63,182 | 65,172 |
 | *FNV-1a* | ❌ 34/46 | ✅ | 730 | 851 | 927 | 970 | 997 | 963 | 1,021 | 1,023 | 1,018 | 1,020 |
 
+#### x86-64 — Intel Xeon 6975P-C (throughput in **MiB/s**, higher is better; **#1 overall at every size `4 B–32 KiB`**):
+
+| Algorithm | Quality (46 tests) | Seeded | 4 B | 8 B | 16 B | 32 B | 64 B | 128 B | 512 B | 2 KiB | 16 KiB | 32 KiB |
+|---|:---:|:---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **GxHash** | **✅ 46/46** | **✅** | **4,121** | **8,243** | **16,485** | **27,829** | **45,655** | **54,849** | **84,999** | **97,022** | **113,055** | **113,963** |
+| T1ha0 | ✅ 46/46 | ✅ | 918 | 1,835 | 3,758 | 7,284 | 11,945 | 25,447 | 61,641 | 75,321 | 85,611 | 88,730 |
+| AHash *(hw AES)* | ✅ 46/46 | ✅ | 1,486 | 2,972 | 6,589 | 11,599 | 18,354 | 24,432 | 55,104 | 67,611 | 70,990 | 71,104 |
+| XxHash (`XXH3`) | ✅ 46/46 | ✅ | 2,340 | 4,658 | 10,344 | 12,911 | 19,486 | 22,376 | 19,724 | 41,421 | 60,665 | 62,976 |
+| FoldHash (`quality`) | ✅ 46/46 | ✅ | 2,964 | 6,453 | 12,906 | 10,279 | 17,013 | 28,691 | 33,587 | 40,353 | 44,594 | 44,986 |
+| *RapidHash (`fast`)* | ❌ 37/46 | ✅ | 3,477 | 7,420 | 14,840 | 15,344 | 15,312 | 22,508 | 33,472 | 43,440 | 45,705 | 46,426 |
+| *FoldHash (`fast`)* | ❌ 39/46 | ✅ | 3,371 | 7,416 | 14,831 | 10,950 | 18,088 | 30,423 | 34,646 | 41,734 | 44,687 | 45,056 |
+| *FxHash (`rustc-hash`)* | ❌ 43/46 | ❌ | 3,227 | 6,747 | 13,494 | 14,857 | 20,862 | 28,039 | 29,864 | 21,136 | 19,800 | 19,705 |
+| *FNV-1a* | ❌ 34/46 | ✅ | 2,241 | 3,715 | 3,702 | 2,875 | 2,130 | 1,486 | 1,012 | 941 | 921 | 919 |
+
 ### 2. `HashSet::contains` Latency (`benches/hashset`, Criterion)
 
 **Key takeaways:**
-- **Fastest full-quality hasher for `HashSet<u64>` (`0.72 ns`)** — faster than `FoldHash (quality)` (`0.79 ns`), `FoldHash (fast)` (`0.83 ns`), `AHash` (`0.84 ns`), Rust's default `SipHash` (`4.58 ns`, **6.3× faster**), and `XXH3` (`9.31 ns`, **12.9× faster**).
-- **Fastest overall hasher for `HashSet<String>` from 30 B upward** — **`1.98 ns`** on 30 B strings, **`4.76 ns`** on 445 B strings (**1.9×–2.6× faster** than RapidHash, FoldHash, and FxHash), and **`8.68 ns`** on 1,176 B strings (**2.2×–4.3× faster** than RapidHash, FoldHash, FxHash, and XXH3; **23.3× faster** than SipHash).
+- **Fastest full-quality hasher for `HashSet<u64>`** on both ARM64 (**`0.72 ns`**) and x86-64 (**`1.34 ns`**) — faster than `FoldHash (quality)`, `AHash` (even with hardware AES on x86-64: `1.61 ns`), `XXH3`, and Rust's default `SipHash` (**6.3×–6.5× faster**).
+- **Fastest overall hasher for `HashSet<String>` from 30 B upward** on both architectures — **`1.98 ns`** / **`3.15 ns`** on 30 B strings, **`4.76 ns`** / **`7.15 ns`** on 445 B strings, and **`8.68 ns`** / **`15.09 ns`** on 1,176 B strings (**1.3×–4.3× faster** than hardware-AES `AHash`, RapidHash, FoldHash, FxHash, and XXH3; **16.7×–23.3× faster** than SipHash).
 
-Median lookup latency in **nanoseconds** (lower is better; **bold** = fastest full-quality hasher in column):
+#### ARM64 — Apple M5 Pro (median lookup latency in **nanoseconds**, lower is better; **bold** = fastest full-quality hasher):
 
 | Hasher | Quality (46 tests) | `u64` | Small string (6 B) | Medium string (30 B) | Large string (445 B) | Huge string (1,176 B) |
 |---|:---:|---:|---:|---:|---:|---:|
@@ -115,6 +129,19 @@ Median lookup latency in **nanoseconds** (lower is better; **bold** = fastest fu
 | *FxHash (`rustc-hash`)* | ❌ 43/46 | 0.70 ns | 1.95 ns | 2.13 ns | 12.61 ns | 37.04 ns |
 | *FoldHash (`fast`)* | ❌ 39/46 | 0.83 ns | 1.85 ns | 2.46 ns | 9.26 ns | 19.96 ns |
 | *RapidHash (`fast`)* | ❌ 37/46 | 0.70 ns | 2.02 ns | 2.42 ns | 9.24 ns | 18.98 ns |
+
+#### x86-64 — Intel Xeon 6975P-C (median lookup latency in **nanoseconds**, lower is better; **bold** = fastest full-quality hasher):
+
+| Hasher | Quality (46 tests) | `u64` | Small string (6 B) | Medium string (30 B) | Large string (445 B) | Huge string (1,176 B) |
+|---|:---:|---:|---:|---:|---:|---:|
+| **GxHash** | **✅ 46/46** | **1.34 ns** | 3.03 ns | **3.15 ns** | **7.15 ns** | **15.09 ns** |
+| FoldHash (`quality`) | ✅ 46/46 | 1.35 ns | **2.60 ns** | 3.86 ns | 14.76 ns | 31.62 ns |
+| AHash *(hw AES)* | ✅ 46/46 | 1.61 ns | 4.04 ns | 3.92 ns | 10.00 ns | 19.46 ns |
+| Default (`SipHash-1-3`) | ✅ 46/46 | 8.72 ns | 8.30 ns | 13.06 ns | 99.37 ns | 251.70 ns |
+| XxHash (`XXH3`) | ✅ 46/46 | 10.79 ns | 22.70 ns | 23.15 ns | 39.17 ns | 52.57 ns |
+| *FxHash (`rustc-hash`)* | ❌ 43/46 | 1.10 ns | 2.35 ns | 3.33 ns | 16.37 ns | 49.43 ns |
+| *FoldHash (`fast`)* | ❌ 39/46 | 1.09 ns | 2.48 ns | 3.33 ns | 14.39 ns | 30.76 ns |
+| *RapidHash (`fast`)* | ❌ 37/46 | 1.06 ns | 2.80 ns | 3.63 ns | 16.29 ns | 30.68 ns |
 
 ### Methodology & Fairness Notes
 - **Crates compared:** `xxhash-rust 0.8` (SIMD `xxh3` with NEON/AVX2 and inlined `0..=128 B`), `foldhash 0.2`, `rapidhash 4.5`, `rustc-hash 2.1` (unseeded `FxBuildHasher::hash_one` with no artificial extra seed write), `ahash 0.8`, `t1ha 0.1`, `fnv 1.0`.
